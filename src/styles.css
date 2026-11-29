@@ -44,6 +44,7 @@ kbd {
 }
 .toolbar-spacer {
   flex: 1;
+  align-self: stretch;
 }
 .icon-button {
   display: inline-flex;
@@ -604,6 +605,8 @@ button {
   align-items: center;
   gap: 14px;
   background: var(--toolbar);
+  user-select: none;
+  -webkit-user-select: none;
 }
 .mac .toolbar {
   padding-left: 96px;

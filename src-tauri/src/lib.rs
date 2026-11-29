@@ -886,4 +886,27 @@ mod cli_tests {
             common
         ));
     }
+
+    #[test]
+    fn macos_window_dragging_capability_and_config_stay_enabled() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let windows = capability["windows"].as_array().unwrap();
+        assert!(windows.iter().any(|w| w.as_str() == Some("main")));
+        let permissions = capability["permissions"].as_array().unwrap();
+        assert!(permissions
+            .iter()
+            .any(|p| p.as_str() == Some("core:window:allow-start-dragging")));
+
+        let macos: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.macos.conf.json")).unwrap();
+        let main = macos["app"]["windows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["label"].as_str() == Some("main"))
+            .unwrap();
+        assert_eq!(main["titleBarStyle"].as_str(), Some("Overlay"));
+        assert_eq!(main["acceptFirstMouse"].as_bool(), Some(true));
+    }
 }

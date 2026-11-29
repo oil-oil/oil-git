@@ -255,7 +255,7 @@ export default function App() {
         (panes.dragging ? "resizing" : "")
       }
     >
-      <header className="toolbar" data-tauri-drag-region>
+      <header className="toolbar" data-tauri-drag-region="deep">
         <Dropdown
           className="project-dropdown"
           value={s?.path ?? ""}
@@ -282,7 +282,7 @@ export default function App() {
               <Icon name="branch" size={16} />
               {s.branch || t("分离 HEAD")}
             </span>
-            <span className="toolbar-spacer" data-tauri-drag-region />
+            <span className="toolbar-spacer" />
             {s.worktrees.length > 1 && (
               <Dropdown
                 className="tree-dropdown"
@@ -317,7 +317,7 @@ export default function App() {
             </button>
           </>
         )}
-        {!s && <span className="toolbar-spacer" data-tauri-drag-region />}
+        {!s && <span className="toolbar-spacer" />}
         <Dropdown
           className="theme-dropdown"
           value={theme}

@@ -473,4 +473,14 @@ describe("常驻侧栏与右侧视图", () => {
     await resolve(2, "外部更新后的暂存结果");
     expect(screen.getByText("+外部更新后的暂存结果")).toBeTruthy();
   });
+  it("顶部工具栏开启深度拖拽区，且交互按钮保持独立可点击", () => {
+    const { container } = render(<App />);
+    const toolbar = container.querySelector("header.toolbar");
+    expect(toolbar?.getAttribute("data-tauri-drag-region")).toBe("deep");
+    const buttons = toolbar?.querySelectorAll("button") ?? [];
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button.hasAttribute("data-tauri-drag-region")).toBe(false);
+    }
+  });
 });

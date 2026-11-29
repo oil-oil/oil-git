@@ -28,7 +28,8 @@ function indexEdges(edges: Edge[], count: number) {
   return { groups, maxEnd, base };
 }
 export function layoutGraph(commits: Commit[], head: string | null) {
-  const lanes: (string | null)[] = head ? [head] : [];
+  const lanes: (string | null)[] =
+    head && commits.some((commit) => commit.hash === head) ? [head] : [];
   const positions = new Map<
     string,
     { x: number; y: number; lane: number; index: number }

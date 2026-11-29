@@ -29,6 +29,7 @@ type PatchCodeDiffProps = {
 type RawCodeDiffProps = {
   rawLines: ConflictLine[];
   ariaLabel: string;
+  onLineSelect?: (side: "before" | "after", line: number) => void;
   active?: boolean;
 };
 
@@ -965,11 +966,9 @@ export function CodeDiff(props: PatchCodeDiffProps | RawCodeDiffProps) {
                       data-virtual-side={0}
                       className={`code-row code-line-measure ${kind}`}
                     >
-                      {isPatch ? (
-                        lineNumber(row.a, "before")
-                      ) : (
-                        <span className="line-number">{row.line}</span>
-                      )}
+                      {isPatch
+                        ? lineNumber(row.a, "before")
+                        : lineNumber(row.line, "after")}
                       {isPatch && lineNumber(row.b, "after")}
                       <span className="code-text">
                         {codeMarker(row)}
@@ -1073,11 +1072,20 @@ export function CodeDiff(props: PatchCodeDiffProps | RawCodeDiffProps) {
 export function CodeLines({
   lines,
   label,
+  onLineSelect,
   active,
 }: {
   lines: ConflictLine[];
   label: string;
+  onLineSelect?: (side: "before" | "after", line: number) => void;
   active?: boolean;
 }) {
-  return <CodeDiff rawLines={lines} ariaLabel={label} active={active} />;
+  return (
+    <CodeDiff
+      rawLines={lines}
+      ariaLabel={label}
+      onLineSelect={onLineSelect}
+      active={active}
+    />
+  );
 }

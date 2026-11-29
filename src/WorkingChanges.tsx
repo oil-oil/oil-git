@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Icon } from "./Icon";
 import { CopyButton } from "./CopyButton";
 import type { DiffOrigin } from "./types";
@@ -105,15 +106,65 @@ export function ChangesSidebar({
   files,
   file,
   onFile,
+  onViewHistory,
+  active = true,
 }: {
   files: FileState[];
   file: WorkingFile | null;
   onFile: (value: WorkingFile) => void;
+  onViewHistory?: (path: string) => void;
+  active?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    path: string;
+    kind: "file" | "directory";
+  } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const rememberedTop = useRef(0);
   const { t } = useI18n();
+  useLayoutEffect(() => {
+    if (active && container.current)
+      container.current.scrollTop = rememberedTop.current;
+  }, [active]);
+  useEffect(() => {
+    if (!active) setMenu(null);
+  }, [active]);
+  useEffect(() => {
+    if (!menu || !active) return;
+    const close = () => setMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu(null);
+      }
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu, active]);
+  const openMenu = (
+    event: MouseEvent,
+    path: string,
+    kind: "file" | "directory",
+  ) => {
+    if (!onViewHistory) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const x = Math.min(event.clientX, window.innerWidth - 190);
+    const y = Math.min(event.clientY, window.innerHeight - 90);
+    setMenu({ x: Math.max(8, x), y: Math.max(8, y), path, kind });
+  };
   const treeCache = useRef<{
     files: FileState[];
     groups: ChangeGroup[];
@@ -161,7 +212,15 @@ export function ChangesSidebar({
   };
   const Heading = filtering ? "div" : "button";
   return (
-    <div className="changes-tree" aria-label={t("源代码管理文件列表")}>
+    <div
+      ref={container}
+      className="changes-tree"
+      aria-label={t("源代码管理文件列表")}
+      onScroll={(event) => {
+        if (active) rememberedTop.current = event.currentTarget.scrollTop;
+        if (menu) setMenu(null);
+      }}
+    >
       {(files.length > 0 || filtering) && (
         <div className="changes-filter">
           <Icon name="filter" size={13} />
@@ -245,10 +304,54 @@ export function ChangesSidebar({
                 setCollapsed,
                 t,
                 needle,
+                0,
+                onViewHistory,
+                openMenu,
               )}
             </Collapse>
           </section>
         ))}
+      {active && menu && onViewHistory && (
+        <div
+          className="tree-context-menu"
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.path;
+              setMenu(null);
+              onViewHistory(target);
+            }}
+          >
+            <Icon name="history" size={14} />
+            <span>
+              {menu.kind === "directory"
+                ? t("查看目录历史")
+                : t("查看文件历史")}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.path;
+              setMenu(null);
+              void writeText(target).catch(() => {});
+            }}
+          >
+            <Icon name="copy" size={14} />
+            <span>
+              {menu.kind === "directory"
+                ? t("复制目录路径")
+                : t("复制文件路径")}
+            </span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -278,9 +381,15 @@ function renderChangeEntries(
   onFile: (value: WorkingFile) => void,
   collapsed: string[],
   setCollapsed: (update: (old: string[]) => string[]) => void,
-  t: (key: string) => string,
+  t: (key: string, values?: Record<string, string | number>) => string,
   needle = "",
   depth = 0,
+  onViewHistory?: (path: string) => void,
+  openMenu?: (
+    event: MouseEvent,
+    path: string,
+    kind: "file" | "directory",
+  ) => void,
 ): ReactNode {
   const filtering = needle.length > 0;
   const Heading = filtering ? "div" : "button";
@@ -293,9 +402,9 @@ function renderChangeEntries(
         : f.untracked
           ? "U"
           : f.xy[mode === "staged" ? 0 : 1];
-      return (
+      const fileButton = (
         <button
-          key={f.path}
+          key={onViewHistory ? undefined : f.path}
           className={
             "source-file " +
             (selected?.path === f.path && selected.mode === mode
@@ -335,6 +444,33 @@ function renderChangeEntries(
           </span>
         </button>
       );
+      if (!onViewHistory) return fileButton;
+      return (
+        <div
+          className="project-tree-row"
+          data-selected={
+            selected?.path === f.path && selected.mode === mode
+              ? "true"
+              : undefined
+          }
+          key={f.path}
+          onContextMenu={(event) => openMenu?.(event, f.path, "file")}
+        >
+          {fileButton}
+          <button
+            type="button"
+            className="tree-row-action icon-button"
+            aria-label={t("查看文件历史：{path}", { path: f.path })}
+            title={t("查看文件历史")}
+            onClick={(event) => {
+              event.stopPropagation();
+              onViewHistory(f.path);
+            }}
+          >
+            <Icon name="history" size={13} />
+          </button>
+        </div>
+      );
     }
 
     let terminal = entry.directory;
@@ -350,28 +486,54 @@ function renderChangeEntries(
     const folderPath = terminal.path;
     const folderKey = `folder:${mode}:${entry.directory.path}`;
     const isCollapsed = !filtering && collapsed.includes(folderKey);
+    const heading = (
+      <Heading
+        className="change-directory-heading"
+        style={{ "--change-tree-indent": `${depth * 12}px` } as CSSProperties}
+        aria-label={folderPath}
+        aria-expanded={filtering ? undefined : !isCollapsed}
+        title={folderPath}
+        onClick={
+          filtering
+            ? undefined
+            : () =>
+                setCollapsed((old) =>
+                  old.includes(folderKey)
+                    ? old.filter((value) => value !== folderKey)
+                    : [...old, folderKey],
+                )
+        }
+      >
+        <Icon name="right" size={12} />
+        <span>{highlightMatch(labelParts.join("/"), needle)}</span>
+      </Heading>
+    );
     return (
       <div className="change-directory" key={entry.directory.path}>
-        <Heading
-          className="change-directory-heading"
-          style={{ "--change-tree-indent": `${depth * 12}px` } as CSSProperties}
-          aria-label={folderPath}
-          aria-expanded={filtering ? undefined : !isCollapsed}
-          title={folderPath}
-          onClick={
-            filtering
-              ? undefined
-              : () =>
-                  setCollapsed((old) =>
-                    old.includes(folderKey)
-                      ? old.filter((value) => value !== folderKey)
-                      : [...old, folderKey],
-                  )
-          }
-        >
-          <Icon name="right" size={12} />
-          <span>{highlightMatch(labelParts.join("/"), needle)}</span>
-        </Heading>
+        {onViewHistory ? (
+          <div
+            className="project-tree-row project-directory-row"
+            onContextMenu={(event) =>
+              openMenu?.(event, folderPath, "directory")
+            }
+          >
+            {heading}
+            <button
+              type="button"
+              className="tree-row-action icon-button"
+              aria-label={t("查看目录历史：{path}", { path: folderPath })}
+              title={t("查看目录历史")}
+              onClick={(event) => {
+                event.stopPropagation();
+                onViewHistory(folderPath);
+              }}
+            >
+              <Icon name="history" size={13} />
+            </button>
+          </div>
+        ) : (
+          heading
+        )}
         <Collapse expanded={!isCollapsed}>
           {renderChangeEntries(
             terminal.entries,
@@ -383,6 +545,8 @@ function renderChangeEntries(
             t,
             needle,
             depth + 1,
+            onViewHistory,
+            openMenu,
           )}
         </Collapse>
       </div>
@@ -399,6 +563,7 @@ export function SourceEditor({
   loading = false,
   requestKey,
   origin,
+  onViewHistory,
   active = true,
 }: {
   files: FileState[];
@@ -409,6 +574,7 @@ export function SourceEditor({
   loading?: boolean;
   requestKey?: string;
   origin?: DiffOrigin;
+  onViewHistory?: (path: string) => void;
   active?: boolean;
 }) {
   const { t } = useI18n();
@@ -436,6 +602,7 @@ export function SourceEditor({
     staged: t("上次提交 → 暂存区"),
     conflict: t("尚未解决的冲突"),
     commit: t("提交差异"),
+    file: t("只读快照"),
   };
   return (
     <div className="changes-editor" ref={editor}>
@@ -449,27 +616,39 @@ export function SourceEditor({
               </div>
               <span>{captions[file.mode]}</span>
             </div>
-            {!selected?.conflict &&
-              !diff?.lfs &&
-              !diff?.preview &&
-              !diff?.binary && (
-                <div className="diff-tabs" aria-label={t("差异展示方式")}>
-                  <button
-                    aria-pressed={wide && preferSplit}
-                    disabled={!wide}
-                    title={!wide ? t("加宽窗口后可以左右对照") : undefined}
-                    onClick={() => setPreferSplit(true)}
-                  >
-                    {t("左右对照")}
-                  </button>
-                  <button
-                    aria-pressed={!wide || !preferSplit}
-                    onClick={() => setPreferSplit(false)}
-                  >
-                    {t("统一差异")}
-                  </button>
-                </div>
+            <div className="editor-heading-actions">
+              {onViewHistory && (
+                <button
+                  type="button"
+                  className="editor-action-button"
+                  onClick={() => onViewHistory(file.path)}
+                >
+                  <Icon name="history" size={14} />
+                  <span>{t("查看历史")}</span>
+                </button>
               )}
+              {!selected?.conflict &&
+                !diff?.lfs &&
+                !diff?.preview &&
+                !diff?.binary && (
+                  <div className="diff-tabs" aria-label={t("差异展示方式")}>
+                    <button
+                      aria-pressed={wide && preferSplit}
+                      disabled={!wide}
+                      title={!wide ? t("加宽窗口后可以左右对照") : undefined}
+                      onClick={() => setPreferSplit(true)}
+                    >
+                      {t("左右对照")}
+                    </button>
+                    <button
+                      aria-pressed={!wide || !preferSplit}
+                      onClick={() => setPreferSplit(false)}
+                    >
+                      {t("统一差异")}
+                    </button>
+                  </div>
+                )}
+            </div>
           </header>
           {error && (
             <div className="history-error" role="status">

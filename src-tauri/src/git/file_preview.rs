@@ -3,7 +3,7 @@ use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 const MEDIA_LIMIT: usize = 8 * 1024 * 1024;
-const HEX_LIMIT: usize = 4096;
+pub(super) const HEX_LIMIT: usize = 4096;
 const PIXEL_LIMIT: usize = 16_000_000;
 
 #[derive(Clone, Serialize)]
@@ -31,7 +31,7 @@ struct Content {
     bytes: Vec<u8>,
 }
 
-fn media_type(path: &str, bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(super) fn media_type(path: &str, bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     // Raster MIME is based on the actual header, not the filename.
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some(("image", "image/png"));
@@ -94,7 +94,7 @@ fn media_type(path: &str, bytes: &[u8]) -> Option<(&'static str, &'static str)> 
         _ => None,
     }
 }
-fn read_limit(path: &str, prefix: &[u8], size: u64) -> usize {
+pub(super) fn read_limit(path: &str, prefix: &[u8], size: u64) -> usize {
     if media_type(path, prefix).is_some() {
         if size <= MEDIA_LIMIT as u64 {
             MEDIA_LIMIT
@@ -199,7 +199,7 @@ impl Git {
         Ok(())
     }
 }
-fn is_image_path(path: &str) -> bool {
+pub(super) fn is_image_path(path: &str) -> bool {
     matches!(
         path.rsplit('.')
             .next()
@@ -263,6 +263,9 @@ fn unicode_text(content: &Content) -> Option<(String, &'static str)> {
         return None;
     }
     Some((text, encoding))
+}
+pub(super) fn build_side(path: &str, size: u64, bytes: Vec<u8>) -> PreviewSide {
+    side(path, Content { size, bytes })
 }
 fn side(path: &str, content: Content) -> PreviewSide {
     let detected = media_type(path, &content.bytes);

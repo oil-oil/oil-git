@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -671,6 +672,153 @@ export function FilePreviewDiff({
             patch={patch}
             layout="unified"
             includeMetadata
+            active={active && sourceOpen}
+          />
+        </details>
+      )}
+    </div>
+  );
+}
+
+function SingleHexView({ side }: { side: PreviewSide }) {
+  const { t } = useI18n();
+  const [scrollTop, setScrollTop] = useState(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  const bytes = side.hex.match(/.{2}/g) ?? [];
+  const rows = Array.from(
+    { length: Math.ceil(bytes.length / 16) },
+    (_, index) => index * 16,
+  );
+  const start = Math.max(
+    0,
+    Math.min(Math.floor(scrollTop / 24) - 4, rows.length - 15),
+  );
+  const visible = rows.slice(start, start + 23);
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [side.hex]);
+  return (
+    <section className="hex-diff single-hex" aria-label={t("字节预览")}>
+      <header>
+        <strong>{t("字节预览")}</strong>
+        <span>{side.mime}</span>
+      </header>
+      {side.hexTruncated && (
+        <p className="inline-note">
+          {t("仅显示前 4 KiB，偏移以十六进制显示。")}
+        </p>
+      )}
+      {!rows.length ? (
+        <p className="inline-note">{t("文件为空。")}</p>
+      ) : (
+        <div className="hex-table single-hex-table">
+          <div className="hex-labels single-hex-labels">
+            <span>{t("偏移")}</span>
+            <span>{t("十六进制字节")}</span>
+          </div>
+          <div
+            className="hex-viewport"
+            ref={viewport}
+            style={{ height: Math.min(360, rows.length * 24) }}
+            onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          >
+            <div className="hex-rows" style={{ height: rows.length * 24 }}>
+              {visible.map((offset, index) => (
+                <div
+                  className="hex-row single-hex-row"
+                  key={offset}
+                  style={{ top: (start + index) * 24 }}
+                >
+                  <code>{offset.toString(16).padStart(8, "0")}</code>
+                  <code className="hex-bytes">
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <span key={i}>{bytes[offset + i] ?? "··"}</span>
+                    ))}
+                  </code>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function SingleFilePreview({
+  side,
+  label,
+  rawText,
+  active = true,
+}: {
+  side: PreviewSide;
+  label: string;
+  rawText?: string | null;
+  active?: boolean;
+}) {
+  const { t } = useI18n();
+  const [zoom, setZoom] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const isImage = side.kind === "image";
+  const isMedia = side.kind === "audio" || side.kind === "video";
+  const showBytes =
+    (!isImage && !isMedia) || !side.dataUrl || failedUrl === side.dataUrl;
+  const rawLines = useMemo(() => {
+    if (!rawText) return null;
+    const split = rawText.split(/\r?\n/);
+    if (split.length > 1 && split[split.length - 1] === "") split.pop();
+    return split.map((text, index) => ({ line: index + 1, text }));
+  }, [rawText]);
+  return (
+    <div className="file-preview-diff single-file-preview">
+      {isImage && side.dataUrl && (
+        <div className="preview-toolbar">
+          <div className="diff-tabs" aria-label={t("图片缩放")}>
+            <button aria-pressed={!zoom} onClick={() => setZoom(false)}>
+              {t("适应")}
+            </button>
+            <button aria-pressed={zoom} onClick={() => setZoom(true)}>
+              100%
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="preview-sides single-side">
+        <section className="preview-side" aria-label={label}>
+          <SideInfo side={side} label={label} />
+          {isImage || isMedia ? (
+            <Media
+              side={side}
+              label={label}
+              zoom={zoom}
+              active={active}
+              onDecodeFailure={() => setFailedUrl(side.dataUrl)}
+            />
+          ) : (
+            <p className="binary-format">
+              {side.mime}
+              {side.note && <span>{t(side.note)}</span>}
+            </p>
+          )}
+        </section>
+      </div>
+      {showBytes && (
+        <div className="preview-byte-fallback">
+          <SingleHexView side={side} />
+        </div>
+      )}
+      {rawLines && rawLines.length > 0 && (
+        <details
+          className="raw-diff"
+          open={sourceOpen}
+          onToggle={(event) => setSourceOpen(event.currentTarget.open)}
+        >
+          <summary>{t("查看源码")}</summary>
+          <CodeDiff
+            rawLines={rawLines}
+            ariaLabel={t("文件源码")}
             active={active && sourceOpen}
           />
         </details>

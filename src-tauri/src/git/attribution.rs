@@ -106,6 +106,35 @@ impl Git {
                 }
             }
             "HEAD".to_owned()
+        } else if request.mode == "file" {
+            self.check_line_changes(repo, request.changes_revision.as_deref())?;
+            if self
+                .files(repo)?
+                .iter()
+                .any(|file| file.path == path && file.conflict)
+            {
+                return Err(Error::new("conflict", "冲突解决前无法确定行归属。"));
+            }
+            let head = self.run(repo, &["rev-parse", "--verify", "HEAD"], 256, true)?;
+            if !head.ok || self.tree_blob(repo, "HEAD", &path)?.is_none() {
+                return Ok(uncommitted(request, "尚未提交的内容"));
+            }
+            let target = safe_file(repo, &path)?;
+            let mut bytes = vec![];
+            fs::File::open(target)?
+                .take((DIFF_LIMIT + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > DIFF_LIMIT {
+                return Err(Error::new(
+                    "tooLarge",
+                    "工作区文件超过 240 KB 行归属读取上限。历史提交仍可按行查询。",
+                ));
+            }
+            if bytes.contains(&0) {
+                return Err(Error::new("binary", "此文件不能按 Git 文本行查询作者。"));
+            }
+            contents = Some(bytes);
+            "HEAD".to_owned()
         } else {
             return Err(Error::new("invalid", "该比较范围不支持行归属。"));
         };

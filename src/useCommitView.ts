@@ -18,8 +18,12 @@ class CommitCache {
     private repoId: string,
     private revision: string,
   ) {}
-  read(hash: string, path: string | null) {
-    const key = hash + "\0" + (path ?? "");
+  read(hash: string, path: string | null, preferredPath: string | null = null) {
+    const key = path
+      ? hash + "\0" + path
+      : preferredPath
+        ? hash + "\0\0" + preferredPath
+        : hash + "\0";
     const cached = this.entries.get(key);
     if (cached) {
       this.entries.delete(key);
@@ -28,12 +32,14 @@ class CommitCache {
     }
     const existing = this.pending.get(key);
     if (existing) return existing;
-    const load = request<CommitView>("get_commit_view", {
+    const args: Record<string, unknown> = {
       repoId: this.repoId,
       commit: hash,
       path,
       expectedHistoryRevision: this.revision,
-    }).then((data) => {
+    };
+    if (!path && preferredPath) args.preferredPath = preferredPath;
+    const load = request<CommitView>("get_commit_view", args).then((data) => {
       const bytes = JSON.stringify(data).length * 2;
       if (bytes <= 6 * 1024 * 1024) {
         // 默认文件与其明确路径共享缓存，往返文件时不再重复读取。
@@ -65,6 +71,7 @@ export function useCommitView(
   project: Project,
   selection: Selection,
   active: boolean,
+  preferredPath: string | null = null,
 ) {
   const revision = project.snapshot.historyRevision;
   const cache = useMemo(
@@ -78,7 +85,13 @@ export function useCommitView(
   );
   const path = choice?.owner === owner ? choice.path : null;
   const [retry, setRetry] = useState(0);
-  const key = [owner, revision, path ?? "", retry].join("\0");
+  const key = [
+    owner,
+    revision,
+    path ?? "",
+    path ? "" : (preferredPath ?? ""),
+    retry,
+  ].join("\0");
   const [state, setState] = useState<{
     key: string;
     data: Loaded | null;
@@ -91,7 +104,7 @@ export function useCommitView(
     let live = true;
     setState((old) => ({ ...old, key, loading: true, error: null }));
     void cache
-      .read(hash, path)
+      .read(hash, path, path ? null : preferredPath)
       .catch((error: unknown) => {
         // replace 可以移除当前文件；同一提交换版本时改用该版本的默认文件。
         if (
@@ -100,7 +113,7 @@ export function useCommitView(
           data.revision !== revision &&
           errorOf(error).kind === "invalid"
         )
-          return cache.read(hash, null);
+          return cache.read(hash, null, preferredPath);
         throw error;
       })
       .then((view) => {
@@ -127,7 +140,7 @@ export function useCommitView(
     return () => {
       live = false;
     };
-  }, [cache, hash, path, active, retry]);
+  }, [cache, hash, path, preferredPath, active, retry]);
   return {
     data,
     loading: !!hash && active && (state.key !== key || state.loading),

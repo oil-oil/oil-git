@@ -66,6 +66,12 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
       </>
     ),
+    history: (
+      <>
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
   };
   return (
     <svg

@@ -4,6 +4,8 @@ mod file_preview;
 pub use file_preview::FilePreview;
 mod attribution;
 pub use attribution::{LineOrigin, LineOriginRequest};
+mod project_files;
+pub use project_files::{FileContent, ProjectFileList};
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -1718,6 +1720,22 @@ impl Git {
         offset: usize,
         expected: &str,
     ) -> Result<HistoryPage> {
+        self.history_for_path(repo, reference, offset, expected, None)
+    }
+    pub fn history_for_path(
+        &self,
+        repo: &Path,
+        reference: &str,
+        offset: usize,
+        expected: &str,
+        path: Option<&str>,
+    ) -> Result<HistoryPage> {
+        let clean_path = path
+            .map(|value| value.trim_end_matches('/'))
+            .filter(|value| !value.is_empty());
+        if let Some(target_path) = clean_path {
+            validate_relative(target_path)?;
+        }
         self.reject_partial_clone(repo)?;
         let (head, refs, revision) = self.history_state(repo)?;
         if !expected.is_empty() && expected != revision {
@@ -1746,6 +1764,11 @@ impl Git {
             &skip,
             "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%aI%x00%s",
         ];
+        if clean_path.is_some() {
+            // Rewrite parent pointers to the path-filtered ancestor graph so
+            // intermediate commits outside the filter never leave dangling lanes.
+            args.push("--parents");
+        }
         if reference == "all" {
             args.extend(["--branches", "--remotes", "--tags"]);
             if !head.is_empty() {
@@ -1755,6 +1778,11 @@ impl Git {
             args.push(reference);
         }
         args.push("--");
+        let literal_path;
+        if let Some(target_path) = clean_path {
+            literal_path = format!(":(literal){target_path}");
+            args.push(&literal_path);
+        }
         let raw = self.text(repo, &args, false)?;
         let mut commits: Vec<_> = raw.lines().filter_map(parse_commit).collect();
         let has_more = commits.len() > 100;
@@ -1798,6 +1826,16 @@ impl Git {
         path: Option<&str>,
         expected_history_revision: Option<&str>,
     ) -> Result<CommitView> {
+        self.commit_view_with_preference(repo, value, path, None, expected_history_revision)
+    }
+    pub fn commit_view_with_preference(
+        &self,
+        repo: &Path,
+        value: &str,
+        path: Option<&str>,
+        preferred_path: Option<&str>,
+        expected_history_revision: Option<&str>,
+    ) -> Result<CommitView> {
         self.reject_partial_clone(repo)?;
         let expected = self.check_expected_history(repo, expected_history_revision)?;
         let detail = self.commit_inner(repo, value)?;
@@ -1809,7 +1847,32 @@ impl Git {
                 }
                 Some(path.to_owned())
             }
-            None => detail.files.first().map(|file| file.path.clone()),
+            None => {
+                let clean_pref = preferred_path
+                    .map(|value| value.trim_end_matches('/'))
+                    .filter(|value| !value.is_empty());
+                if let Some(pref) = clean_pref {
+                    validate_relative(pref)?;
+                    let prefix = format!("{pref}/");
+                    detail
+                        .files
+                        .iter()
+                        .find(|file| file.path == pref || file.old_path.as_deref() == Some(pref))
+                        .or_else(|| {
+                            detail.files.iter().find(|file| {
+                                file.path.starts_with(&prefix)
+                                    || file
+                                        .old_path
+                                        .as_deref()
+                                        .is_some_and(|old| old.starts_with(&prefix))
+                            })
+                        })
+                        .or_else(|| detail.files.first())
+                        .map(|file| file.path.clone())
+                } else {
+                    detail.files.first().map(|file| file.path.clone())
+                }
+            }
         };
         let diff = file_path
             .as_deref()
@@ -2369,10 +2432,16 @@ fn file_change_time(_path: &Path, _metadata: &fs::Metadata) -> Option<(i64, i64)
 }
 fn validate_relative(path: &str) -> Result<()> {
     if path.is_empty()
+        || path.contains('\0')
         || Path::new(path).is_absolute()
-        || Path::new(path)
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+        || Path::new(path).components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
     {
         return Err(Error::new("invalid", "文件路径无效。"));
     }

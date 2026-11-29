@@ -25,6 +25,8 @@ export function Details({
   subject,
   keepPrevious = true,
   commits = [],
+  preferredPath = null,
+  onViewHistory,
 }: {
   project: Project;
   selection: Selection;
@@ -33,10 +35,12 @@ export function Details({
   subject?: string;
   keepPrevious?: boolean;
   commits?: readonly { hash: string }[];
+  preferredPath?: string | null;
+  onViewHistory?: (path: string) => void;
   onStateChange?: (state: DetailState) => void;
 }) {
   const { t, language } = useI18n();
-  const view = useCommitView(project, selection, shown);
+  const view = useCommitView(project, selection, shown, preferredPath);
   const data =
     view.data &&
     (keepPrevious ||
@@ -148,40 +152,59 @@ export function Details({
                         {t("相对比较基准没有文件变化。")}
                       </p>
                     )}
-                    {data.detail.files.map((file) => (
-                      <button
-                        className={
-                          "file-row " +
-                          (data.filePath === file.path ? "active" : "")
-                        }
-                        key={file.path}
-                        disabled={!sameCommit}
-                        onClick={() => view.choose(file.path)}
-                      >
-                        <FileIcon path={file.path} />
-                        <span className="file-name" title={file.path}>
-                          {file.path}
-                          {file.oldPath && (
-                            <small>
-                              {t("原路径：{path}", { path: file.oldPath })}
-                            </small>
-                          )}
-                        </span>
-                        <span className="file-status">
-                          <span className="badge">
-                            {(
-                              {
-                                A: t("新增"),
-                                D: t("删除"),
-                                M: t("修改"),
-                                R: t("重命名"),
-                                T: t("类型变化"),
-                              } as Record<string, string>
-                            )[file.status[0]] || file.status}
+                    {data.detail.files.map((file) => {
+                      const rowButton = (
+                        <button
+                          className={
+                            "file-row " +
+                            (data.filePath === file.path ? "active" : "")
+                          }
+                          key={onViewHistory ? undefined : file.path}
+                          disabled={!sameCommit}
+                          onClick={() => view.choose(file.path)}
+                        >
+                          <FileIcon path={file.path} />
+                          <span className="file-name" title={file.path}>
+                            {file.path}
+                            {file.oldPath && (
+                              <small>
+                                {t("原路径：{path}", { path: file.oldPath })}
+                              </small>
+                            )}
                           </span>
-                        </span>
-                      </button>
-                    ))}
+                          <span className="file-status">
+                            <span className="badge">
+                              {(
+                                {
+                                  A: t("新增"),
+                                  D: t("删除"),
+                                  M: t("修改"),
+                                  R: t("重命名"),
+                                  T: t("类型变化"),
+                                } as Record<string, string>
+                              )[file.status[0]] || file.status}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                      if (!onViewHistory) return rowButton;
+                      return (
+                        <div className="file-row-wrap" key={file.path}>
+                          {rowButton}
+                          <button
+                            type="button"
+                            className="tree-row-action icon-button"
+                            aria-label={t("查看文件历史：{path}", {
+                              path: file.path,
+                            })}
+                            title={t("查看文件历史")}
+                            onClick={() => onViewHistory(file.path)}
+                          >
+                            <Icon name="history" size={13} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                   {data.filePath && (
                     <div className="diff-area">
@@ -193,6 +216,17 @@ export function Details({
                           text={data.filePath}
                           label={t("复制文件路径")}
                         />
+                        {onViewHistory && (
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={t("查看文件历史")}
+                            title={t("查看文件历史")}
+                            onClick={() => onViewHistory(data.filePath!)}
+                          >
+                            <Icon name="history" size={14} />
+                          </button>
+                        )}
                       </div>
                       <div className="diff-scroll">
                         {data.diff && (

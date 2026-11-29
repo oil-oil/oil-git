@@ -55,8 +55,10 @@ export function LineAttribution({
     <section className="line-attribution" aria-label={t("代码行归属")}>
       <header>
         <strong>
-          {t(selection.side === "before" ? "变更前" : "变更后")} ·{" "}
-          {t("第 {line} 行", { line: selection.line })}
+          {origin.mode === "file"
+            ? t("当前文件")
+            : t(selection.side === "before" ? "变更前" : "变更后")}{" "}
+          · {t("第 {line} 行", { line: selection.line })}
         </strong>
         <button
           className="icon-button"

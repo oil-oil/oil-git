@@ -237,12 +237,23 @@
   min-width: 730px;
   font: 11px/24px var(--mono);
 }
+.single-hex-table {
+  min-width: 440px;
+}
 .hex-labels,
 .hex-row {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
   padding: 0 12px;
   gap: 14px;
+}
+.single-hex-labels,
+.single-hex-row {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+.single-hex > header > span {
+  color: var(--muted);
+  font: 11px var(--mono);
 }
 .hex-labels {
   color: var(--muted);

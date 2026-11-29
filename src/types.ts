@@ -111,7 +111,23 @@ export type Selection =
   | { kind: "stashes" }
   | { kind: "commit"; hash: string }
   | null;
-export type DiffMode = "unstaged" | "staged" | "conflict" | "commit";
+export type DiffMode = "unstaged" | "staged" | "conflict" | "commit" | "file";
+export type ProjectFileList = {
+  files: string[];
+  truncated: boolean;
+};
+export type FileContent = {
+  path: string;
+  size: number;
+  text: string | null;
+  truncated: boolean;
+  binary: boolean;
+  encoding?: string;
+  note: string | null;
+  noteKey?: string;
+  preview?: PreviewSide;
+  lfs?: { oid: string; size: number } | null;
+};
 export type DiffOrigin = {
   repoId: string;
   path: string;

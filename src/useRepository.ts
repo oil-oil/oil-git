@@ -11,18 +11,26 @@ type History = {
   snapshot: Snapshot | null;
   reference: string;
   requestedReference: string;
+  path: string | null;
+  requestedPath: string | null;
   requestId: number;
   revision: string;
   hasMore: boolean;
   loading: boolean;
   error: GitError | null;
-  failedRequest: { reference: string; append: boolean } | null;
+  failedRequest: {
+    reference: string;
+    path: string | null;
+    append: boolean;
+  } | null;
 };
 const empty: History = {
   commits: [],
   snapshot: null,
   reference: "all",
   requestedReference: "all",
+  path: null,
+  requestedPath: null,
   requestId: 0,
   revision: "",
   hasMore: false,
@@ -53,6 +61,7 @@ export function useRepository() {
   const [refreshing, setRefreshing] = useState(false);
   const [history, setHistory] = useState<History>(empty);
   const [reference, setReference] = useState("all");
+  const [pathFilter, setPathFilter] = useState<string | null>(null);
   const [viewRequest, setViewRequest] = useState<{
     repoId: string;
     view: string;
@@ -60,7 +69,8 @@ export function useRepository() {
   } | null>(null);
   const current = useRef<Project | null>(null),
     historyRef = useRef(empty),
-    desired = useRef("all");
+    desired = useRef("all"),
+    desiredPath = useRef<string | null>(null);
   const openGate = useRef(new RequestGate()),
     stateGate = useRef(new RequestGate()),
     historyGate = useRef(new RequestGate());
@@ -83,32 +93,38 @@ export function useRepository() {
       append = false,
       target = current.current,
       requestId = historyGate.current.next(),
+      path: string | null = desiredPath.current,
     ) => {
       if (!target) return;
       desired.current = ref;
+      desiredPath.current = path;
       const previous = historyRef.current;
       const offset = append ? previous.commits.length : 0;
       setHistoryValue({
         ...previous,
         requestedReference: ref,
+        requestedPath: path,
         requestId,
         loading: true,
         error: null,
         failedRequest: null,
       });
       try {
-        const page = await request<HistoryPage>("get_history", {
+        const args: Record<string, unknown> = {
           repoId: target.repoId,
           reference: ref,
           offset,
           expected: target.snapshot.historyRevision,
-        });
+        };
+        if (path) args.path = path;
+        const page = await request<HistoryPage>("get_history", args);
         if (
           !historyGate.current.accepts(requestId) ||
           current.current?.repoId !== target.repoId
         )
           return;
         setReference(ref);
+        setPathFilter(path);
         setHistoryValue({
           commits: append
             ? [...previous.commits, ...page.commits]
@@ -116,6 +132,8 @@ export function useRepository() {
           snapshot: target.snapshot,
           reference: ref,
           requestedReference: ref,
+          path,
+          requestedPath: path,
           requestId,
           revision: page.revision,
           hasMore: page.hasMore,
@@ -130,14 +148,17 @@ export function useRepository() {
         )
           return;
         desired.current = previous.reference;
+        desiredPath.current = previous.path;
         setReference(previous.reference);
+        setPathFilter(previous.path);
         setHistoryValue({
           ...previous,
           requestedReference: ref,
+          requestedPath: path,
           requestId,
           loading: false,
           error: errorOf(e),
-          failedRequest: { reference: ref, append },
+          failedRequest: { reference: ref, path, append },
         });
       }
     },
@@ -223,12 +244,14 @@ export function useRepository() {
         failedOpen.current = null;
         setSnapshotError(null);
         desired.current = "all";
+        desiredPath.current = null;
         setReference("all");
+        setPathFilter(null);
         setHistoryValue(empty);
         setViewRequest(
           view ? { repoId: next.repoId, view, serial: ticket } : null,
         );
-        void loadHistory("all", false, next);
+        void loadHistory("all", false, next, undefined, null);
         const activation = recentWriteQueue.current.then(() =>
           request("activate_repository", {
             repoId: next.repoId,
@@ -443,6 +466,7 @@ export function useRepository() {
       openError?.kind === "changing",
     history,
     reference,
+    pathFilter,
     viewRequest,
     choose,
     openPath,
@@ -456,9 +480,21 @@ export function useRepository() {
         else void choose();
       } else void refresh(true);
     },
-    filter: (ref: string) => {
+    filter: (ref: string, path?: string | null) => {
       const requestId = historyGate.current.next();
-      void loadHistory(ref, false, current.current, requestId);
+      const nextPath = path === undefined ? desiredPath.current : path;
+      void loadHistory(ref, false, current.current, requestId, nextPath);
+      return requestId;
+    },
+    filterPath: (path: string | null) => {
+      const requestId = historyGate.current.next();
+      void loadHistory(
+        desired.current,
+        false,
+        current.current,
+        requestId,
+        path,
+      );
       return requestId;
     },
     retryHistory: () => {
@@ -466,6 +502,9 @@ export function useRepository() {
       void loadHistory(
         view.failedRequest?.reference ?? view.reference,
         view.failedRequest?.append ?? false,
+        current.current,
+        undefined,
+        view.failedRequest ? view.failedRequest.path : view.path,
       );
     },
     more: () => {
@@ -474,9 +513,16 @@ export function useRepository() {
         !view.loading &&
         !view.error &&
         view.hasMore &&
-        view.reference === desired.current
+        view.reference === desired.current &&
+        view.path === desiredPath.current
       )
-        void loadHistory(view.reference, true);
+        void loadHistory(
+          view.reference,
+          true,
+          current.current,
+          undefined,
+          view.path,
+        );
     },
   };
 }

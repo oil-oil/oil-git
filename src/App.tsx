@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRepository } from "./useRepository";
-import { useWorkingCopy } from "./useWorkingCopy";
+import { fileModes, useWorkingCopy } from "./useWorkingCopy";
+import { useProjectFiles } from "./useProjectFiles";
 import { ChangesSidebar, SourceEditor } from "./WorkingChanges";
+import { FileSnapshotViewer, ProjectFilesSidebar } from "./ProjectFiles";
+import { CopyButton } from "./CopyButton";
 import { request } from "./api";
 import { HistoryGraph } from "./HistoryGraph";
 import { Details, type DetailState } from "./Details";
 import { usePaneLayout } from "./usePaneLayout";
 import { Icon } from "./Icon";
 import { Dropdown, type MenuOption } from "./Dropdown";
-import type { Selection } from "./types";
+import type { FileState, Selection } from "./types";
 import { useTheme, type Theme } from "./theme";
 import { ReadStatus } from "./ReadStatus";
 import { SyncIndicator } from "./SyncIndicator";
@@ -19,7 +22,21 @@ export default function App() {
   const { theme, setTheme } = useTheme();
   const { language, setLanguage, t } = useI18n();
   const [view, setView] = useState<"source" | "history">("history");
-  const working = useWorkingCopy(repo.project, view === "source");
+  const [sidebarMode, setSidebarMode] = useState<"changes" | "files">(
+    "changes",
+  );
+  const [sourceTarget, setSourceTarget] = useState<"changes" | "file">(
+    "changes",
+  );
+  const working = useWorkingCopy(
+    repo.project,
+    view === "source" && sourceTarget === "changes",
+  );
+  const projectFiles = useProjectFiles(
+    repo.project,
+    sidebarMode === "files",
+    view === "source" && sourceTarget === "file",
+  );
   const [selection, setSelection] = useState<Selection>(null);
   const selectionOwner = useRef<string | null>(null);
   const [panel, setPanel] = useState<{
@@ -95,11 +112,16 @@ export default function App() {
   };
   useEffect(() => {
     setSelection(null);
+    setSourceTarget("changes");
     clearLocate();
   }, [repo.project?.repoId]);
   useEffect(() => {
     if (repo.viewRequest?.repoId === repo.project?.repoId && repo.viewRequest) {
       setSelection(null);
+      if (repo.viewRequest.view === "changes") {
+        setSidebarMode("changes");
+        setSourceTarget("changes");
+      }
       switchView(repo.viewRequest.view === "changes" ? "source" : "history");
     }
   }, [repo.viewRequest]);
@@ -170,15 +192,33 @@ export default function App() {
       clearLocate();
     }
   }, [view]);
+  const activePathFilter = repo.pathFilter ?? repo.history.path ?? null;
+  const changesByPath = useMemo(() => {
+    const map = new Map<string, FileState>();
+    for (const entry of s?.files ?? []) map.set(entry.path, entry);
+    return map;
+  }, [s?.files]);
   const selectHistoryFilter = (ref: string) => {
     clearLocate();
     repo.filter(ref);
+  };
+  const viewPathHistory = (path: string) => {
+    clearLocate();
+    setSelection(null);
+    switchView("history");
+    repo.filterPath?.(path);
+  };
+  const clearPathHistory = () => {
+    clearLocate();
+    setSelection(null);
+    repo.filterPath?.(null);
   };
   const locateHead = () => {
     switchView("history");
     setSelection(null);
     clearLocate();
     if (
+      !activePathFilter &&
       graphSnapshot?.historyRevision === s?.historyRevision &&
       graphSnapshot?.head === s?.head &&
       repo.history.commits.some((c) => c.hash === s?.head)
@@ -202,7 +242,9 @@ export default function App() {
       return;
     }
     if (repo.project && s?.head) {
-      const requestId = repo.filter("HEAD");
+      const requestId = activePathFilter
+        ? repo.filter("HEAD", null)
+        : repo.filter("HEAD");
       locatePending.current = {
         repoId: repo.project.repoId,
         requestId,
@@ -427,12 +469,59 @@ export default function App() {
       ) : (
         <main className="repository-workbench" data-view={view}>
           <aside className="persistent-sidebar" aria-label={t("当前工作区")}>
-            <header className="sidebar-heading">
-              <h1>{t("源代码管理")}</h1>
-              <span title={t("发生变化的文件数量")}>
-                {t("{count} 个文件", { count: s!.files.length })}
-              </span>
-            </header>
+            <div
+              className="sidebar-mode-tabs"
+              role="tablist"
+              aria-label={t("侧栏视图")}
+              data-mode={sidebarMode}
+            >
+              <i aria-hidden="true" />
+              <button
+                role="tab"
+                id="sidebar-changes-tab"
+                aria-selected={sidebarMode === "changes"}
+                aria-controls="sidebar-changes-panel"
+                title={t("工作区变更")}
+                onClick={() => setSidebarMode("changes")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") {
+                    setSidebarMode("files");
+                    document.getElementById("sidebar-files-tab")?.focus();
+                  }
+                }}
+              >
+                <Icon name="changes" size={14} />
+                <span>{t("更改")}</span>
+                <span
+                  className="sidebar-tab-count"
+                  title={t("发生变化的文件数量")}
+                >
+                  {s!.files.length}
+                </span>
+              </button>
+              <button
+                role="tab"
+                id="sidebar-files-tab"
+                aria-selected={sidebarMode === "files"}
+                aria-controls="sidebar-files-panel"
+                title={t("项目文件")}
+                onClick={() => setSidebarMode("files")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft") {
+                    setSidebarMode("changes");
+                    document.getElementById("sidebar-changes-tab")?.focus();
+                  }
+                }}
+              >
+                <Icon name="folder" size={14} />
+                <span>{t("项目文件")}</span>
+                {projectFiles.loaded && (
+                  <span className="sidebar-tab-count" title={t("项目文件数量")}>
+                    {projectFiles.files.length}
+                  </span>
+                )}
+              </button>
+            </div>
             {s!.operation && (
               <div
                 className={
@@ -445,15 +534,57 @@ export default function App() {
                   : t("进行中")}
               </div>
             )}
-            <ChangesSidebar
-              key={repo.project.repoId}
-              files={s!.files}
-              file={working.file}
-              onFile={(file) => {
-                working.choose(file);
-                switchView("source");
-              }}
-            />
+            <div
+              id="sidebar-changes-panel"
+              role="tabpanel"
+              aria-labelledby="sidebar-changes-tab"
+              className={
+                "sidebar-panel " + (sidebarMode === "changes" ? "active" : "")
+              }
+              inert={sidebarMode !== "changes"}
+            >
+              <ChangesSidebar
+                key={repo.project.repoId}
+                files={s!.files}
+                file={working.file}
+                active={sidebarMode === "changes"}
+                onViewHistory={viewPathHistory}
+                onFile={(file) => {
+                  working.choose(file);
+                  setSourceTarget("changes");
+                  switchView("source");
+                }}
+              />
+            </div>
+            <div
+              id="sidebar-files-panel"
+              role="tabpanel"
+              aria-labelledby="sidebar-files-tab"
+              className={
+                "sidebar-panel " + (sidebarMode === "files" ? "active" : "")
+              }
+              inert={sidebarMode !== "files"}
+            >
+              <ProjectFilesSidebar
+                key={repo.project.repoId}
+                files={projectFiles.files}
+                truncated={projectFiles.truncated}
+                loaded={projectFiles.loaded}
+                loading={projectFiles.listLoading}
+                error={projectFiles.listError}
+                requestKey={projectFiles.listRequestKey}
+                onRetry={projectFiles.retryList}
+                changesByPath={changesByPath}
+                selectedPath={projectFiles.selectedPath}
+                active={sidebarMode === "files"}
+                onSelectFile={(path) => {
+                  projectFiles.choose(path);
+                  setSourceTarget("file");
+                  switchView("source");
+                }}
+                onViewHistory={viewPathHistory}
+              />
+            </div>
           </aside>
           <div
             className="resize-handle sidebar-resize-handle"
@@ -524,26 +655,65 @@ export default function App() {
               aria-labelledby="source-tab"
               inert={view !== "source"}
             >
-              <SourceEditor
-                files={s!.files}
-                file={working.file}
-                diff={working.diff}
-                error={working.error}
-                loading={working.loading}
-                requestKey={working.requestKey}
-                retry={working.retry}
-                active={view === "source"}
-                origin={
-                  repo.project && working.file
-                    ? {
-                        repoId: repo.project.repoId,
-                        path: working.file.path,
-                        mode: working.file.mode,
-                        changesRevision: working.diffRevision,
-                      }
-                    : undefined
-                }
-              />
+              {sourceTarget === "file" && projectFiles.selectedPath ? (
+                <FileSnapshotViewer
+                  path={projectFiles.selectedPath}
+                  content={projectFiles.content}
+                  error={projectFiles.contentError}
+                  loading={projectFiles.contentLoading}
+                  requestKey={projectFiles.requestKey}
+                  retry={projectFiles.retryContent}
+                  hasWorkingChanges={changesByPath.has(
+                    projectFiles.selectedPath,
+                  )}
+                  onOpenDiff={() => {
+                    const changed = changesByPath.get(
+                      projectFiles.selectedPath!,
+                    );
+                    if (changed) {
+                      working.choose({
+                        path: changed.path,
+                        mode: fileModes(changed)[0],
+                      });
+                      setSourceTarget("changes");
+                    }
+                  }}
+                  onViewHistory={viewPathHistory}
+                  active={view === "source"}
+                  origin={
+                    repo.project
+                      ? {
+                          repoId: repo.project.repoId,
+                          path: projectFiles.selectedPath,
+                          mode: "file",
+                          changesRevision: projectFiles.contentRevision,
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                <SourceEditor
+                  files={s!.files}
+                  file={working.file}
+                  diff={working.diff}
+                  error={working.error}
+                  loading={working.loading}
+                  requestKey={working.requestKey}
+                  retry={working.retry}
+                  onViewHistory={viewPathHistory}
+                  active={view === "source"}
+                  origin={
+                    repo.project && working.file
+                      ? {
+                          repoId: repo.project.repoId,
+                          path: working.file.path,
+                          mode: working.file.mode,
+                          changesRevision: working.diffRevision,
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </div>
             <div
               className={"view-history " + (view === "history" ? "active" : "")}
@@ -554,6 +724,34 @@ export default function App() {
             >
               <div className="workspace" data-expanded={detailOpen}>
                 <section className="history-panel" aria-label={t("仓库历史")}>
+                  {activePathFilter && (
+                    <div
+                      className="history-path-bar"
+                      role="region"
+                      aria-label={t("当前路径历史筛选")}
+                    >
+                      <span className="history-path-pill">
+                        <Icon name="history" size={14} />
+                        <span className="history-path-label">
+                          {t("历史路径")}
+                        </span>
+                        <code title={activePathFilter}>{activePathFilter}</code>
+                        <CopyButton
+                          text={activePathFilter}
+                          label={t("复制路径")}
+                        />
+                        <button
+                          type="button"
+                          className="icon-button history-path-clear"
+                          aria-label={t("清除路径筛选")}
+                          title={t("返回完整仓库历史")}
+                          onClick={clearPathHistory}
+                        >
+                          <Icon name="close" size={13} />
+                        </button>
+                      </span>
+                    </div>
+                  )}
                   <div className="detail-pending">
                     <ReadStatus
                       busy={
@@ -581,7 +779,7 @@ export default function App() {
                   )}
                   <ReadStatus
                     busy={repo.history.loading}
-                    requestKey={repo.project.repoId + repo.reference}
+                    requestKey={`${repo.project.repoId}\0${repo.history.requestId}`}
                     label={t("正在读取提交历史…")}
                   />
                   {repo.history.commits.length ? (
@@ -598,18 +796,34 @@ export default function App() {
                       }
                       onSelect={(hash) => pick({ kind: "commit", hash })}
                       locate={locate}
-                      resetKey={repo.project.repoId + repo.history.reference}
+                      resetKey={
+                        repo.project.repoId +
+                        "\0" +
+                        repo.history.reference +
+                        "\0" +
+                        (repo.history.path ?? "")
+                      }
                     />
                   ) : !repo.history.loading && !repo.history.error ? (
                     <div className="history-empty">
                       <Icon name="branch" size={28} />
                       <p>
-                        {s!.head ? t("当前筛选没有提交。") : t("还没有提交。")}
+                        {activePathFilter
+                          ? t("此路径在当前筛选范围内没有提交。")
+                          : s!.head
+                            ? t("当前筛选没有提交。")
+                            : t("还没有提交。")}
                       </p>
-                      {!s!.head && (
-                        <span>
-                          {t("在编辑器或终端中提交后，这里会自动更新。")}
-                        </span>
+                      {activePathFilter ? (
+                        <button type="button" onClick={clearPathHistory}>
+                          {t("返回完整仓库历史")}
+                        </button>
+                      ) : (
+                        !s!.head && (
+                          <span>
+                            {t("在编辑器或终端中提交后，这里会自动更新。")}
+                          </span>
+                        )
                       )}
                     </div>
                   ) : (
@@ -631,7 +845,8 @@ export default function App() {
                         disabled={
                           repo.history.loading ||
                           !!repo.history.error ||
-                          repo.history.reference !== repo.reference
+                          repo.history.reference !== repo.reference ||
+                          (repo.history.path ?? null) !== activePathFilter
                         }
                       >
                         <Icon name="chevron" />
@@ -671,6 +886,8 @@ export default function App() {
                     active={!!effectiveSelection && view === "history"}
                     keepPrevious={wasDetailOpen.current}
                     subject={selectedSubject}
+                    preferredPath={activePathFilter}
+                    onViewHistory={viewPathHistory}
                     onStateChange={reportDetail}
                     onClose={() => setSelection(null)}
                   />

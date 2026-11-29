@@ -1177,4 +1177,110 @@ describe("真实组件的请求顺序", () => {
     expect(result.current.project?.repoId).toBe("b");
     expect(result.current.recents[0].path).toBe("b");
   });
+  it("路径历史筛选丢弃过期响应，分页沿用路径，清除后恢复完整历史", async () => {
+    const { result } = renderHook(() => useRepository());
+    await waitFor(() => expect(result.current.gitStatus.version).toBeTruthy());
+    act(() => {
+      void result.current.openPath("repo");
+    });
+    await answer(take("open_repository"), project("repo"));
+    await answer(take("get_history"), {
+      commits: [
+        {
+          hash: "a".repeat(40),
+          parents: [],
+          subject: "all",
+          author: "Alice",
+          date: "2026-01-01",
+        },
+      ],
+      hasMore: false,
+      revision: "one",
+    });
+
+    act(() => {
+      result.current.filterPath("src/a.ts");
+      result.current.filterPath("src/b.ts");
+    });
+    const stale = take("get_history");
+    const active = take("get_history");
+    expect(stale.args.path).toBe("src/a.ts");
+    expect(active.args.path).toBe("src/b.ts");
+
+    await answer(active, {
+      commits: [
+        {
+          hash: "b".repeat(40),
+          parents: ["c".repeat(40)],
+          subject: "touch b 1",
+          author: "Alice",
+          date: "2026-01-02",
+        },
+      ],
+      hasMore: true,
+      revision: "one",
+    });
+    await answer(stale, {
+      commits: [
+        {
+          hash: "d".repeat(40),
+          parents: [],
+          subject: "stale a",
+          author: "Alice",
+          date: "2026-01-01",
+        },
+      ],
+      hasMore: false,
+      revision: "one",
+    });
+    expect(result.current.pathFilter).toBe("src/b.ts");
+    expect(result.current.history.commits.map((c) => c.subject)).toEqual([
+      "touch b 1",
+    ]);
+
+    act(() => {
+      result.current.more();
+    });
+    const nextPage = take("get_history");
+    expect(nextPage.args.path).toBe("src/b.ts");
+    expect(nextPage.args.offset).toBe(1);
+    await answer(nextPage, {
+      commits: [
+        {
+          hash: "c".repeat(40),
+          parents: [],
+          subject: "touch b 2",
+          author: "Alice",
+          date: "2026-01-01",
+        },
+      ],
+      hasMore: false,
+      revision: "one",
+    });
+    expect(result.current.history.commits.map((c) => c.subject)).toEqual([
+      "touch b 1",
+      "touch b 2",
+    ]);
+
+    act(() => {
+      result.current.filterPath(null);
+    });
+    const cleared = take("get_history");
+    expect(cleared.args.path).toBeUndefined();
+    await answer(cleared, {
+      commits: [
+        {
+          hash: "a".repeat(40),
+          parents: [],
+          subject: "all",
+          author: "Alice",
+          date: "2026-01-01",
+        },
+      ],
+      hasMore: false,
+      revision: "one",
+    });
+    expect(result.current.pathFilter).toBeNull();
+    expect(result.current.history.path).toBeNull();
+  });
 });

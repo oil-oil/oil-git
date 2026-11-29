@@ -455,9 +455,28 @@ async fn get_history(
     reference: String,
     offset: usize,
     expected: String,
+    path: Option<String>,
 ) -> Result<git::HistoryPage> {
     let (git, repo) = context(&state, &repo_id)?;
-    blocking(move || git.history(&repo, &reference, offset, &expected)).await
+    blocking(move || git.history_for_path(&repo, &reference, offset, &expected, path.as_deref()))
+        .await
+}
+#[tauri::command]
+async fn get_project_files(
+    state: State<'_, AppState>,
+    repo_id: String,
+) -> Result<git::ProjectFileList> {
+    let (git, repo) = context(&state, &repo_id)?;
+    blocking(move || git.project_files(&repo)).await
+}
+#[tauri::command]
+async fn get_file_content(
+    state: State<'_, AppState>,
+    repo_id: String,
+    path: String,
+) -> Result<git::FileContent> {
+    let (git, repo) = context(&state, &repo_id)?;
+    blocking(move || git.file_content(&repo, &path)).await
 }
 #[tauri::command]
 async fn get_commit(
@@ -476,14 +495,16 @@ async fn get_commit_view(
     repo_id: String,
     commit: String,
     path: Option<String>,
+    preferred_path: Option<String>,
     expected_history_revision: Option<String>,
 ) -> Result<git::CommitView> {
     let (git, repo) = context(&state, &repo_id)?;
     blocking(move || {
-        git.commit_view_at_revision(
+        git.commit_view_with_preference(
             &repo,
             &commit,
             path.as_deref(),
+            preferred_path.as_deref(),
             expected_history_revision.as_deref(),
         )
     })
@@ -669,6 +690,8 @@ pub fn run() {
             activate_repository,
             get_snapshot,
             get_history,
+            get_project_files,
+            get_file_content,
             get_commit,
             get_commit_view,
             get_diff,
